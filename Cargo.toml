@@ -36,7 +36,7 @@ zeroize = { version = "1.8.1", optional = true }
 anyhow = "1.0.79"
 env_logger = "0.11.1"
 futures = "0.3.30"
-itertools = "0.15.0"
+itertools = "0.16.0"
 rand = "0.10.3"
 time = { version = "0.3.38", features = ["macros"] }
 # Enable multi-threaded runtime in examples to increase the chances of finding
