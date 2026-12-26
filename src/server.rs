@@ -724,45 +724,15 @@ impl Server {
             attributes,
         } = object_node;
 
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
-        // This out variable must be initialized without memory allocation because the call below
-        // overwrites it in place, without releasing any held data first.
-        let mut out_new_node_id = ua::NodeId::null();
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_begin(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // Passing ownership is trivial with primitive value (`u32`).
-                ua::NodeClass::OBJECT.into_raw(),
-                // SAFETY: `UA_Server_addNode_begin()` expects arguments passed by value but does
-                // not take ownership. It creates copies of all data that is stored in the node.
-                DataType::to_raw_copy(&requested_new_node_id),
-                DataType::to_raw_copy(&parent_node_id),
-                DataType::to_raw_copy(&reference_type_id),
-                DataType::to_raw_copy(&browse_name),
-                DataType::to_raw_copy(&type_definition),
-                attributes.as_node_attributes().as_ptr().cast(),
-                ua::ObjectAttributes::data_type(),
-                ptr::null_mut(),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_finish(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.server.as_ptr().cast_mut(),
-                // SAFETY: `UA_Server_addNode_finish()` expects the node ID passed by value but does
-                // not take ownership.
-                DataType::to_raw_copy(&out_new_node_id),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        Ok(out_new_node_id)
+        self.add_node(Node {
+            requested_new_node_id,
+            parent_node_id,
+            reference_type_id,
+            browse_name,
+            type_definition,
+            attributes,
+            context: None,
+        })
     }
 
     /// Adds variable node to address space.
@@ -783,45 +753,15 @@ impl Server {
             attributes,
         } = variable_node;
 
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
-        // This out variable must be initialized without memory allocation because the call below
-        // overwrites it in place, without releasing any held data first.
-        let mut out_new_node_id = ua::NodeId::null();
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_begin(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // Passing ownership is trivial with primitive value (`u32`).
-                ua::NodeClass::VARIABLE.into_raw(),
-                // SAFETY: `UA_Server_addNode_begin()` expects arguments passed by value but does
-                // not take ownership. It creates copies of all data that is stored in the node.
-                DataType::to_raw_copy(&requested_new_node_id),
-                DataType::to_raw_copy(&parent_node_id),
-                DataType::to_raw_copy(&reference_type_id),
-                DataType::to_raw_copy(&browse_name),
-                DataType::to_raw_copy(&type_definition),
-                attributes.as_node_attributes().as_ptr().cast(),
-                ua::VariableAttributes::data_type(),
-                ptr::null_mut(),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_finish(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.server.as_ptr().cast_mut(),
-                // SAFETY: `UA_Server_addNode_finish()` expects the node ID passed by value but does
-                // not take ownership.
-                DataType::to_raw_copy(&out_new_node_id),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        Ok(out_new_node_id)
+        self.add_node(Node {
+            requested_new_node_id,
+            parent_node_id,
+            reference_type_id,
+            browse_name,
+            type_definition,
+            attributes,
+            context: None,
+        })
     }
 
     /// Adds variable node with data source to address space.
