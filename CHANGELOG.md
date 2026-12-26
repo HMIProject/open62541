@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Implemented accessor/utility methods for `ua::RelativePath`, `ua::BrowsePath`, and
   `ua::RelativePathElement`.
+- Add `ua::StatusCode::BADSEMAPHOREFILEMISSING`. This replaces the misspelled
+  `BADSEMPAHOREFILEMISSING` that was removed in version 0.12.0.
 
 ### Changed
 
