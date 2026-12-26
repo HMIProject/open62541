@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Breaking: Expect `ua::ByteString` instead of `ua::String` for certificates and CRLs in
+  `ua::TrustListDataType::with_*()` methods. This allows using binary (DER) data.
 - `AsyncClient`: Always block the current thread when dropping a connected client, also on
   multi-threaded Tokio runtimes. Call `AsyncClient::disconnect()` first to avoid this.
 - `Server::add_node()`: Ignore the type definition for node classes that do not support it. It is
