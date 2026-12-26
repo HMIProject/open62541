@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Keep readable parts of log messages from open62541 that are not valid UTF-8.
 - `Server::add_node()`, `Server::add_object_node()`, `Server::add_variable_node()`: Add nodes
   atomically again. Since version 0.12.0, unfinished nodes were visible to clients and other threads.
+- `AsyncClient`: Prevent busy loop in background thread when the event loop fails.
 
 ## [0.12.1] - 2026-10-22
 

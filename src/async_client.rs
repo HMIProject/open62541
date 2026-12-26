@@ -849,6 +849,12 @@ fn background_task(client: &ua::Client, state: &AtomicU8) {
                     log::error!("Unexpected error in background task: {error}");
                 }
             }
+            // When starting the client or running the event loop fails, the iteration returns early
+            // without waiting. Wait for the remaining time to not keep the CPU busy. This is not
+            // necessary when not connected: the event loop itself is still working then.
+            if !not_connected {
+                thread::sleep(RUN_ITERATE_TIMEOUT.saturating_sub(time_taken));
+            }
             // Continue until cancelled.
         }
         last_connect_status = connect_status;
