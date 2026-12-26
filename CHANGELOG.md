@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   multi-threaded runtime.
 - Fix memory leaks of node IDs, browse names, and attributes in `Server::add_*node()` methods.
 - Keep readable parts of log messages from open62541 that are not valid UTF-8.
+- Fix use-after-free in `ServerBuilder::minimal()` when passing a certificate.
 - Prevent panic when a server returns an array for the attribute `DataTypeDefinition`.
 - `Server::add_node()`, `Server::add_object_node()`, `Server::add_variable_node()`: Add nodes
   atomically again. Since version 0.12.0, unfinished nodes were visible to clients and other threads.
