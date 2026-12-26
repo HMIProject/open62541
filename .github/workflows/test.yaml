@@ -89,7 +89,7 @@ jobs:
 
       - name: Install Rust toolchain
         # Use specific Rust version that is the minimum supported `rust-version`
-        # (MSRV) from `Cargo.toml`.
+        # (MSRV). Keep this in sync with `Cargo.toml` and the `clippy` job.
         uses: dtolnay/rust-toolchain@1.85
         with:
           targets: ${{ matrix.target }}
@@ -150,3 +150,47 @@ jobs:
         run: >-
           cargo package
           --locked --all-features
+
+  # The `pre-commit` workflow runs Clippy with the latest stable Rust version. Run
+  # it with the MSRV as well, using the same feature combinations.
+  clippy:
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Install Rust toolchain
+        # Use specific Rust version that is the minimum supported `rust-version`
+        # (MSRV). Keep this in sync with `Cargo.toml` and the `run` job.
+        uses: dtolnay/rust-toolchain@1.85
+        with:
+          components: clippy
+
+      # Check out the repository before the remaining steps that depend on it.
+      # All preceding steps are independent of the repository contents.
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Cache Rust toolchain and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          # The cache should not be shared between different workflows and jobs.
+          shared-key: ${{ github.workflow }}-${{ github.job }}
+
+      - name: Run Clippy with default features
+        run: >-
+          cargo clippy
+          --locked --all-targets
+          -- -D warnings
+
+      - name: Run Clippy with all features enabled
+        run: >-
+          cargo clippy
+          --locked --all-features --all-targets
+          -- -D warnings
+
+      - name: Run Clippy without default features
+        run: >-
+          cargo clippy
+          --locked --no-default-features --all-targets
+          -- -D warnings
