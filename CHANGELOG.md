@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   application URI again. These were rejected since version 0.12.0.
 - `AsyncClient`: Prevent panic when dropping a connected client inside of a Tokio `LocalSet` on a
   multi-threaded runtime.
+- Fix memory leaks of node IDs, browse names, and attributes in `Server::add_*node()` methods.
 
 ## [0.12.1] - 2026-10-22
 

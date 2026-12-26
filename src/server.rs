@@ -677,13 +677,12 @@ impl Server {
                 self.as_mut_ptr(),
                 // Passing ownership is trivial with primitive value (`u32`).
                 attributes.node_class().clone().into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_begin()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
                 DataType::to_raw_copy(&requested_new_node_id),
                 DataType::to_raw_copy(&parent_node_id),
                 DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.clone().into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                DataType::to_raw_copy(&browse_name),
                 DataType::to_raw_copy(&type_definition),
                 attributes.as_node_attributes().as_ptr().cast(),
                 attributes.attribute_type(),
@@ -697,7 +696,8 @@ impl Server {
             UA_Server_addNode_finish(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_finish()` expects the node ID passed by value but does
+                // not take ownership.
                 DataType::to_raw_copy(&out_new_node_id),
             )
         });
@@ -736,13 +736,12 @@ impl Server {
                 self.as_mut_ptr(),
                 // Passing ownership is trivial with primitive value (`u32`).
                 ua::NodeClass::OBJECT.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_begin()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
                 DataType::to_raw_copy(&requested_new_node_id),
                 DataType::to_raw_copy(&parent_node_id),
                 DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                DataType::to_raw_copy(&browse_name),
                 DataType::to_raw_copy(&type_definition),
                 attributes.as_node_attributes().as_ptr().cast(),
                 ua::ObjectAttributes::data_type(),
@@ -756,7 +755,8 @@ impl Server {
             UA_Server_addNode_finish(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_finish()` expects the node ID passed by value but does
+                // not take ownership.
                 DataType::to_raw_copy(&out_new_node_id),
             )
         });
@@ -795,13 +795,12 @@ impl Server {
                 self.as_mut_ptr(),
                 // Passing ownership is trivial with primitive value (`u32`).
                 ua::NodeClass::VARIABLE.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_begin()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
                 DataType::to_raw_copy(&requested_new_node_id),
                 DataType::to_raw_copy(&parent_node_id),
                 DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
+                DataType::to_raw_copy(&browse_name),
                 DataType::to_raw_copy(&type_definition),
                 attributes.as_node_attributes().as_ptr().cast(),
                 ua::VariableAttributes::data_type(),
@@ -815,7 +814,8 @@ impl Server {
             UA_Server_addNode_finish(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
+                // SAFETY: `UA_Server_addNode_finish()` expects the node ID passed by value but does
+                // not take ownership.
                 DataType::to_raw_copy(&out_new_node_id),
             )
         });
@@ -858,18 +858,15 @@ impl Server {
             UA_Server_addCallbackValueSourceVariableNode(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                type_definition.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                attributes.into_raw(),
+                // SAFETY: `UA_Server_addCallbackValueSourceVariableNode()` expects arguments passed
+                // by value but does not take ownership. It creates copies of all data that is
+                // stored in the node.
+                DataType::to_raw_copy(&requested_new_node_id),
+                DataType::to_raw_copy(&parent_node_id),
+                DataType::to_raw_copy(&reference_type_id),
+                DataType::to_raw_copy(&browse_name),
+                DataType::to_raw_copy(&type_definition),
+                DataType::to_raw_copy(&attributes),
                 data_source,
                 node_context.leak(),
                 out_new_node_id.as_mut_ptr(),
@@ -909,6 +906,10 @@ impl Server {
         } = method_node;
 
         let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
+        let input_arguments_requested_new_node_id =
+            input_arguments_requested_new_node_id.unwrap_or(ua::NodeId::null());
+        let output_arguments_requested_new_node_id =
+            output_arguments_requested_new_node_id.unwrap_or(ua::NodeId::null());
 
         // SAFETY: We store `node_context` inside the node to keep `data_source` alive.
         let (method_callback, node_context) =
@@ -927,30 +928,21 @@ impl Server {
             UA_Server_addMethodNodeEx(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                browse_name.clone().into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                attributes.into_raw(),
+                // SAFETY: `UA_Server_addMethodNodeEx()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
+                DataType::to_raw_copy(&requested_new_node_id),
+                DataType::to_raw_copy(&parent_node_id),
+                DataType::to_raw_copy(&reference_type_id),
+                DataType::to_raw_copy(&browse_name),
+                DataType::to_raw_copy(&attributes),
                 method_callback,
                 input_arguments_size,
                 input_arguments,
-                input_arguments_requested_new_node_id
-                    .unwrap_or_else(ua::NodeId::null)
-                    // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                    .into_raw(),
+                DataType::to_raw_copy(&input_arguments_requested_new_node_id),
                 input_arguments_out_new_node_id.as_mut_ptr(),
                 output_arguments_size,
                 output_arguments,
-                output_arguments_requested_new_node_id
-                    .unwrap_or_else(ua::NodeId::null)
-                    // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                    .into_raw(),
+                DataType::to_raw_copy(&output_arguments_requested_new_node_id),
                 output_arguments_out_new_node_id.as_mut_ptr(),
                 node_context.leak(),
                 out_new_node_id.as_mut_ptr(),
@@ -994,16 +986,13 @@ impl Server {
             UA_Server_addDataTypeNode(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                attributes.into_raw(),
+                // SAFETY: `UA_Server_addDataTypeNode()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
+                DataType::to_raw_copy(&requested_new_node_id),
+                DataType::to_raw_copy(&parent_node_id),
+                DataType::to_raw_copy(&reference_type_id),
+                DataType::to_raw_copy(&browse_name),
+                DataType::to_raw_copy(&attributes),
                 ptr::null_mut(),
                 out_new_node_id.as_mut_ptr(),
             )
