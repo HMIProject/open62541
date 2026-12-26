@@ -109,3 +109,55 @@ async fn open_server_and_connect_disconnect_client_multi_thread() {
 async fn open_server_and_connect_drop_client_multi_thread() {
     open_server_and_connect(ClientStrategy::Drop).await;
 }
+
+// The client certificate does not include the client's application URI. The server must accept this
+// when certificate verification has been disabled.
+#[cfg(feature = "mbedtls")]
+#[test]
+fn accept_all_ignores_application_uri_mismatch() {
+    use open62541::{Certificate, DEFAULT_PORT_NUMBER, PrivateKey};
+
+    let (server, runner) = ServerBuilder::default_with_security_policies(
+        DEFAULT_PORT_NUMBER,
+        &Certificate::from_bytes(include_bytes!("../examples/server_certificate.pem")),
+        &PrivateKey::from_bytes(include_bytes!("../examples/server_private_key.pem")),
+    )
+    .expect("create server builder")
+    .server_urls(&["opc.tcp://127.0.0.1:0"])
+    .accept_all()
+    .build();
+
+    let running = Arc::new(AtomicBool::new(true));
+    let background_thread = thread::spawn({
+        let running = Arc::clone(&running);
+        move || {
+            runner
+                .run_until_cancelled(|| !running.load(Ordering::Relaxed))
+                .expect("run server");
+        }
+    });
+
+    let discovery_urls = server.discovery_urls().expect("get discovery URLs");
+    let discovery_url = discovery_urls
+        .as_slice()
+        .first()
+        .expect("get discovery URL")
+        .as_str()
+        .expect("valid discovery URL");
+
+    let result = ClientBuilder::default_encryption(
+        &Certificate::from_bytes(include_bytes!("../examples/client_certificate.pem")),
+        &PrivateKey::from_bytes(include_bytes!("../examples/client_private_key.pem")),
+    )
+    .expect("create client builder")
+    .security_mode(ua::MessageSecurityMode::SIGNANDENCRYPT)
+    .accept_all()
+    .connect(discovery_url);
+
+    // Shut down server before checking the result.
+    let result = result.map(open62541::Client::disconnect);
+    running.store(false, Ordering::Relaxed);
+    background_thread.join().unwrap();
+
+    result.expect("connect client");
+}

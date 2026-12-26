@@ -15,12 +15,12 @@ use std::{
 
 use derive_more::Debug;
 use open62541_sys::{
-    UA_CertificateGroup_AcceptAll, UA_GlobalNodeLifecycle, UA_NodeId, UA_STATUSCODE_BADNOTFOUND,
-    UA_Server, UA_Server_addCallbackValueSourceVariableNode, UA_Server_addDataTypeNode,
-    UA_Server_addMethodNodeEx, UA_Server_addNamespace, UA_Server_addNode_begin,
-    UA_Server_addNode_finish, UA_Server_addReference, UA_Server_browse, UA_Server_browseNext,
-    UA_Server_browseRecursive, UA_Server_browseSimplifiedBrowsePath, UA_Server_createEvent,
-    UA_Server_deleteNode, UA_Server_deleteReference, UA_Server_getConfig,
+    UA_CertificateGroup_AcceptAll, UA_GlobalNodeLifecycle, UA_NodeId, UA_RuleHandling,
+    UA_STATUSCODE_BADNOTFOUND, UA_Server, UA_Server_addCallbackValueSourceVariableNode,
+    UA_Server_addDataTypeNode, UA_Server_addMethodNodeEx, UA_Server_addNamespace,
+    UA_Server_addNode_begin, UA_Server_addNode_finish, UA_Server_addReference, UA_Server_browse,
+    UA_Server_browseNext, UA_Server_browseRecursive, UA_Server_browseSimplifiedBrowsePath,
+    UA_Server_createEvent, UA_Server_deleteNode, UA_Server_deleteReference, UA_Server_getConfig,
     UA_Server_getNamespaceByIndex, UA_Server_getNamespaceByName, UA_Server_getStatistics,
     UA_Server_read, UA_Server_readObjectProperty, UA_Server_run_iterate, UA_Server_run_shutdown,
     UA_Server_run_startup, UA_Server_runUntilInterrupt, UA_Server_translateBrowsePathToNodeIds,
@@ -194,8 +194,9 @@ impl ServerBuilder {
 
     /// Disables client certificate checks.
     ///
-    /// Note that this disables all certificate verification of client communications. Use only when
-    /// clients can be identified in some other way, or identity is not relevant.
+    /// Note that this disables all certificate verification of client communications, including the
+    /// check that the client's application URI matches its certificate. Use only when clients can
+    /// be identified in some other way, or identity is not relevant.
     #[must_use]
     pub fn accept_all(mut self) -> Self {
         let config = self.config_mut();
@@ -203,6 +204,8 @@ impl ServerBuilder {
             UA_CertificateGroup_AcceptAll(&raw mut config.secureChannelPKI);
             UA_CertificateGroup_AcceptAll(&raw mut config.sessionPKI);
         }
+        // The application URI is verified by the server itself, independent of certificate groups.
+        config.allowAllCertificateUris = UA_RuleHandling::UA_RULEHANDLING_ACCEPT;
         self
     }
 
