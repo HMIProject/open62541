@@ -290,7 +290,7 @@ impl AsyncClient {
             return Err(Error::internal("write should return results"));
         };
 
-        let Some(result) = results.as_slice().first() else {
+        let Some(result) = results.first() else {
             return Err(Error::internal("write should return a result"));
         };
 
