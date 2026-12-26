@@ -32,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Server::add_node()`, `Server::add_object_node()`, `Server::add_variable_node()`: Add nodes
   atomically again. Since version 0.12.0, unfinished nodes were visible to clients and other threads.
 - `AsyncClient`: Prevent busy loop in background thread when the event loop fails.
+- `ua::NodeId::is_null()`: Return `true` also for node IDs in namespace 0 with empty string, empty
+  byte string, or all-zero GUID identifiers.
 
 ## [0.12.1] - 2026-10-22
 

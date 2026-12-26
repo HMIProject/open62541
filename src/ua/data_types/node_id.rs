@@ -2,7 +2,7 @@ use std::{ffi::CString, fmt, hash, str};
 
 use open62541_sys::{
     UA_NODEID_GUID, UA_NODEID_NULL, UA_NODEID_NUMERIC, UA_NODEID_STRING_ALLOC, UA_NodeId_hash,
-    UA_NodeId_parse, UA_NodeId_print, UA_NodeIdType,
+    UA_NodeId_isNull, UA_NodeId_parse, UA_NodeId_print, UA_NodeIdType,
 };
 
 use crate::{DataType, Error, ua};
@@ -134,10 +134,13 @@ impl NodeId {
         self.0.identifierType == UA_NodeIdType::UA_NODEIDTYPE_BYTESTRING
     }
 
+    /// Checks if this is a null node ID.
+    ///
+    /// Besides the numeric node ID `i=0`, this includes node IDs in namespace 0 with empty string,
+    /// empty byte string, or all-zero GUID identifiers.
     #[must_use]
     pub fn is_null(&self) -> bool {
-        // SAFETY: Read-only access of static.
-        self == Self::raw_ref(unsafe { &UA_NODEID_NULL })
+        unsafe { UA_NodeId_isNull(self.as_ptr()) }
     }
 
     /// Gets node ID type.
@@ -324,6 +327,27 @@ mod tests {
         // Usually, parsing is done via `parse()` however which is implemented for `FromStr` target.
         //
         let _node_id: ua::NodeId = "ns=0;i=2258".parse().expect("should be valid node ID");
+    }
+
+    #[test]
+    fn null_node_ids() {
+        assert!(ua::NodeId::null().is_null());
+        assert!(ua::NodeId::ns0(0).is_null());
+        assert!(ua::NodeId::string(0, "").is_null());
+        assert!(ua::NodeId::byte_string(0, &[]).is_null());
+        assert!(ua::NodeId::guid(0, ua::Guid::new(0, 0, 0, [0; 8])).is_null());
+
+        // Identifiers that are not empty.
+        assert!(!ua::NodeId::ns0(1).is_null());
+        assert!(!ua::NodeId::string(0, "0").is_null());
+        assert!(!ua::NodeId::byte_string(0, &[0]).is_null());
+        assert!(!ua::NodeId::guid(0, ua::Guid::new(0, 0, 0, [0, 0, 0, 0, 0, 0, 0, 1])).is_null());
+
+        // Node IDs outside of namespace 0 are never null.
+        assert!(!ua::NodeId::numeric(1, 0).is_null());
+        assert!(!ua::NodeId::string(1, "").is_null());
+        assert!(!ua::NodeId::byte_string(1, &[]).is_null());
+        assert!(!ua::NodeId::guid(1, ua::Guid::new(0, 0, 0, [0; 8])).is_null());
     }
 
     #[test]
