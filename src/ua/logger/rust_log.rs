@@ -23,6 +23,7 @@ pub(crate) fn logger() -> ua::Logger {
         msg: *const c_char,
         args: va_list_,
     ) {
+        #[expect(clippy::match_same_arms, reason = "distinction of cases")]
         let level = match level {
             // Without fatal level in `log`, fall back to error.
             UA_LogLevel::UA_LOGLEVEL_FATAL | UA_LogLevel::UA_LOGLEVEL_ERROR => Level::Error,
@@ -31,7 +32,6 @@ pub(crate) fn logger() -> ua::Logger {
             UA_LogLevel::UA_LOGLEVEL_DEBUG => Level::Debug,
             UA_LogLevel::UA_LOGLEVEL_TRACE => Level::Trace,
             // Handle unexpected level by escalating to error.
-            #[expect(clippy::match_same_arms, reason = "distinction of cases")]
             _ => Level::Error,
         };
 
