@@ -12,10 +12,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Implemented accessor/utility methods for `ua::RelativePath`, `ua::BrowsePath`, and
   `ua::RelativePathElement`.
 
+### Changed
+
+- `AsyncClient`: Always block the current thread when dropping a connected client, also on
+  multi-threaded Tokio runtimes. Call `AsyncClient::disconnect()` first to avoid this.
+
 ### Fixed
 
 - `ServerBuilder::accept_all()`: Accept client certificates that do not match the client's
   application URI again. These were rejected since version 0.12.0.
+- `AsyncClient`: Prevent panic when dropping a connected client inside of a Tokio `LocalSet` on a
+  multi-threaded runtime.
 
 ## [0.12.1] - 2026-10-22
 

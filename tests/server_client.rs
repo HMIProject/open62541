@@ -110,6 +110,19 @@ async fn open_server_and_connect_drop_client_multi_thread() {
     open_server_and_connect(ClientStrategy::Drop).await;
 }
 
+// Dropping the client must not panic inside of `LocalSet`, where `tokio::task::block_in_place()` is
+// not allowed, even though the runtime itself is multi-threaded.
+#[test]
+fn open_server_and_connect_drop_client_local_set_multi_thread() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("build runtime");
+
+    tokio::task::LocalSet::new().block_on(&rt, open_server_and_connect(ClientStrategy::Drop));
+}
+
 // The client certificate does not include the client's application URI. The server must accept this
 // when certificate verification has been disabled.
 #[cfg(feature = "mbedtls")]
