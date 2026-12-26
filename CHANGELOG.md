@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `AsyncClient`: Prevent panic when dropping a connected client inside of a Tokio `LocalSet` on a
   multi-threaded runtime.
 - Fix memory leaks of node IDs, browse names, and attributes in `Server::add_*node()` methods.
+- Keep readable parts of log messages from open62541 that are not valid UTF-8.
 
 ## [0.12.1] - 2026-10-22
 

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::{c_char, c_void},
     ptr,
 };
@@ -42,8 +43,13 @@ pub(crate) fn logger() -> ua::Logger {
 
         let msg = format_message(msg, args);
         let msg = match msg {
-            Ok(ref msg) => msg.as_str().unwrap_or("Invalid log message"),
-            Err(_) => "Unknown log message",
+            // The message may contain invalid UTF-8, e.g. when it includes strings from a remote
+            // peer or when truncation has split a multi-byte character. Keep the readable parts.
+            Ok(ref msg) => msg.as_bytes().map_or(
+                Cow::Borrowed("Invalid log message"),
+                String::from_utf8_lossy,
+            ),
+            Err(_) => Cow::Borrowed("Unknown log message"),
         };
 
         let category = log_category(&category);
