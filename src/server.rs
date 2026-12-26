@@ -1809,7 +1809,7 @@ impl ServerRunner {
     /// # Errors
     ///
     /// This fails when the server cannot be started.
-    #[deprecated = "Use `Self::run_until_interrupt()` instead."]
+    #[deprecated(since = "0.9.1", note = "Use `Self::run_until_interrupt()` instead.")]
     pub fn run(self) -> Result<()> {
         self.run_until_interrupt()
     }

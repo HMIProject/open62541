@@ -275,15 +275,18 @@ pub use self::{
 };
 
 // TODO: Reduce visibility to `pub(crate)`.
-#[deprecated = "Unused."]
+#[deprecated(since = "0.10.0", note = "Unused.")]
 pub use self::callback_fn::CallbackOnce;
 // TODO: Remove this type.
 #[cfg(feature = "tokio")]
-#[deprecated = "Unused."]
+#[deprecated(since = "0.10.0", note = "Unused.")]
 pub use self::callback_stream::CallbackStream;
 // TODO: Remove this type.
 #[cfg(feature = "tokio")]
-#[deprecated = "Replaced by `MonitoredItemCreateRequestBuilder` and `AsyncMonitoredItem::create()`."]
+#[deprecated(
+    since = "0.10.0",
+    note = "Replaced by `MonitoredItemCreateRequestBuilder` and `AsyncMonitoredItem::create()`."
+)]
 pub use self::async_monitored_item::MonitoredItemBuilder;
 
 /// IANA-assigned OPC UA port number.

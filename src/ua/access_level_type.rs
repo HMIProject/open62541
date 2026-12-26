@@ -108,5 +108,5 @@ impl DataTypeExt for AccessLevelType {
     }
 }
 
-#[deprecated = "Use AccessLevelType instead."]
+#[deprecated(since = "0.9.1", note = "Use AccessLevelType instead.")]
 pub type AccessLevel = AccessLevelType;
