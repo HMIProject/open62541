@@ -1,4 +1,5 @@
 mod access_control;
+mod add_node;
 mod data_source;
 mod method_callback;
 mod node_context;
@@ -17,12 +18,9 @@ use derive_more::Debug;
 use open62541_sys::{
     UA_CertificateGroup_AcceptAll, UA_GlobalNodeLifecycle, UA_NodeId, UA_RuleHandling,
     UA_STATUSCODE_BADNOTFOUND, UA_Server, UA_Server_addCallbackValueSourceVariableNode,
-    UA_Server_addDataTypeNode, UA_Server_addMethodNode, UA_Server_addMethodNodeEx,
-    UA_Server_addNamespace, UA_Server_addObjectNode, UA_Server_addObjectTypeNode,
-    UA_Server_addReference, UA_Server_addReferenceTypeNode, UA_Server_addVariableNode,
-    UA_Server_addVariableTypeNode, UA_Server_addViewNode, UA_Server_browse, UA_Server_browseNext,
-    UA_Server_browseRecursive, UA_Server_browseSimplifiedBrowsePath, UA_Server_createEvent,
-    UA_Server_deleteNode, UA_Server_deleteReference, UA_Server_getConfig,
+    UA_Server_addMethodNodeEx, UA_Server_addNamespace, UA_Server_addReference, UA_Server_browse,
+    UA_Server_browseNext, UA_Server_browseRecursive, UA_Server_browseSimplifiedBrowsePath,
+    UA_Server_createEvent, UA_Server_deleteNode, UA_Server_deleteReference, UA_Server_getConfig,
     UA_Server_getNamespaceByIndex, UA_Server_getNamespaceByName, UA_Server_getStatistics,
     UA_Server_read, UA_Server_readObjectProperty, UA_Server_run_iterate, UA_Server_run_shutdown,
     UA_Server_run_startup, UA_Server_runUntilInterrupt, UA_Server_translateBrowsePathToNodeIds,
@@ -35,7 +33,6 @@ use crate::{
     UaIterExt as _, ua,
 };
 
-pub(crate) use self::node_context::NodeContext;
 pub use self::{
     access_control::{AccessControl, DefaultAccessControl, DefaultAccessControlWithLoginCallback},
     data_source::{
@@ -47,21 +44,7 @@ pub use self::{
     },
     node_types::{DataTypeNode, MethodNode, Node, ObjectNode, VariableNode},
 };
-
-/// Gets raw copy of `value` when it is of type `U`.
-///
-/// This returns `None` when `T` and `U` are different data types.
-///
-/// # Safety
-///
-/// The same rules as for [`DataType::to_raw_copy()`] apply: The returned value references the memory
-/// of `value`. It must not be used after `value` is dropped and must not be cleared.
-unsafe fn cast_to_raw_copy<T: DataType, U: DataType>(value: &T) -> Option<U::Inner> {
-    ptr::eq(T::data_type(), U::data_type()).then(|| {
-        // SAFETY: Both types share the same OPC UA data type and thus the same memory layout.
-        unsafe { ptr::read(value.as_ptr().cast::<U::Inner>()) }
-    })
-}
+pub(crate) use self::{add_node::AddNode, node_context::NodeContext};
 
 /// Builder for [`Server`].
 ///
@@ -675,71 +658,11 @@ impl Server {
     ///
     /// This fails when the node cannot be added.
     pub fn add_node<T: Attributes>(&self, node: Node<T>) -> Result<ua::NodeId> {
-        let Node {
-            requested_new_node_id,
-            parent_node_id,
-            reference_type_id,
-            browse_name,
-            type_definition,
-            attributes,
-            context,
-        } = node;
-
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
         // This out variable must be initialized without memory allocation because the call below
         // overwrites it in place, without releasing any held data first.
         let mut out_new_node_id = ua::NodeId::null();
 
-        // Call the function that matches the type of the attributes. We must not add the node with
-        // `UA_Server_addNode_begin()` and `UA_Server_addNode_finish()` because the server is not
-        // locked in between: this would expose the unfinished node to clients and other threads.
-        macro_rules! add_node {
-            ($(
-                $attributes:ident => $function:ident($( $type_definition:ident )?)
-                    $( + ($( $argument:expr ),*) )?
-            ),* $(,)?) => {
-                $(
-                    if let Some(attributes) =
-                        unsafe { cast_to_raw_copy::<T, ua::$attributes>(&attributes) }
-                    {
-                        unsafe {
-                            $function(
-                                // SAFETY: Cast to `mut` pointer, function is marked
-                                // `UA_THREADSAFE`.
-                                self.as_mut_ptr(),
-                                // SAFETY: The function expects arguments passed by value but does
-                                // not take ownership. It creates copies of all data that is stored
-                                // in the node.
-                                DataType::to_raw_copy(&requested_new_node_id),
-                                DataType::to_raw_copy(&parent_node_id),
-                                DataType::to_raw_copy(&reference_type_id),
-                                DataType::to_raw_copy(&browse_name),
-                                $( DataType::to_raw_copy(&$type_definition), )?
-                                attributes,
-                                $( $( $argument, )* )?
-                                context.map_or(ptr::null_mut(), NodeContext::leak),
-                                out_new_node_id.as_mut_ptr(),
-                            )
-                        }
-                    } else
-                )* {
-                    return Err(Error::internal("unsupported node attributes"));
-                }
-            };
-        }
-
-        let status_code = ua::StatusCode::new(add_node!(
-            ObjectAttributes => UA_Server_addObjectNode(type_definition),
-            VariableAttributes => UA_Server_addVariableNode(type_definition),
-            VariableTypeAttributes => UA_Server_addVariableTypeNode(type_definition),
-            ObjectTypeAttributes => UA_Server_addObjectTypeNode(),
-            ReferenceTypeAttributes => UA_Server_addReferenceTypeNode(),
-            DataTypeAttributes => UA_Server_addDataTypeNode(),
-            ViewAttributes => UA_Server_addViewNode(),
-            // Add method nodes without callback and without input and output arguments.
-            MethodAttributes => UA_Server_addMethodNode() + (None, 0, ptr::null(), 0, ptr::null()),
-        ));
+        let status_code = T::add_node(self, node, &mut out_new_node_id);
         Error::verify_good(&status_code)?;
 
         Ok(out_new_node_id)

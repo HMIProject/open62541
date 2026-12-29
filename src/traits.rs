@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use crate::{DataType, Result, ua};
+use crate::{DataType, Result, server::AddNode, ua};
 
 /// Extended values.
 ///
@@ -58,9 +58,9 @@ pub trait Attribute: Debug + Copy {
 ///
 /// This is used to allow handling different node types when adding nodes to the server's data tree
 /// in [`Server::add_node()`](crate::Server::add_node).
-//
-// FIXME: Turn into sealed trait.
-pub trait Attributes: DataType {
+///
+/// This trait is sealed and cannot be implemented outside of this crate.
+pub trait Attributes: AddNode {
     /// Gets associated node class.
     fn node_class(&self) -> ua::NodeClass;
 

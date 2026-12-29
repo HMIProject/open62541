@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the remaining entries to be skipped silently. This could disable revocation checks.
 - Breaking: Enable only feature `rt` instead of `rt-multi-thread` of `tokio` dependency. Crates that
   use the multi-threaded runtime must enable `rt-multi-thread` themselves.
+- Breaking: Seal trait `Attributes`. It can no longer be implemented outside of this crate.
 - `AsyncClient`: Always block the current thread when dropping a connected client, also on
   multi-threaded Tokio runtimes. Call `AsyncClient::disconnect()` first to avoid this.
 - `Server::add_node()`: Ignore the type definition for node classes that do not support it. It is
