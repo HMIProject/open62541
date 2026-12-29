@@ -11,6 +11,8 @@ use open62541_sys::{
 };
 
 use crate::{CustomCertificateVerification, DataType as _, Userdata, ua};
+#[cfg(feature = "mbedtls")]
+use crate::{Error, Result};
 
 /// Wrapper for [`UA_CertificateGroup`] from [`open62541_sys`].
 #[derive(Debug)]
@@ -67,15 +69,43 @@ impl CertificateVerification {
         unsafe { Self::from_raw(inner) }
     }
 
+    /// Creates certificate verification with in-memory trust list.
+    ///
+    /// Without a trust list, no certificates are trusted.
+    ///
+    /// Note that revocation of certificates is checked only when the trust list contains at least
+    /// one certificate revocation list (CRL).
+    ///
+    /// # Errors
+    ///
+    /// This fails when any of the certificates or CRLs in the trust list cannot be parsed.
     #[cfg(feature = "mbedtls")]
-    #[must_use]
     pub fn memory_store(
         certificate_group_id: &ua::NodeId,
         trust_list: Option<&ua::TrustListDataType>,
-    ) -> Self {
+    ) -> Result<Self> {
+        if trust_list.is_some() {
+            // `UA_CertificateGroup_Memorystore()` ignores errors when loading the trust list: it
+            // stops at the first invalid entry and does not load any of the remaining ones. When
+            // this skips the CRLs, revocation checks would be silently disabled.
+            //
+            // Validation leaves an entry in the list of rejected certificates. Therefore, we use a
+            // temporary instance for this.
+            Self::new_memory_store(certificate_group_id, trust_list)?.validate_memory_store()?;
+        }
+
+        Self::new_memory_store(certificate_group_id, trust_list)
+    }
+
+    /// Creates memory store without validating the trust list.
+    #[cfg(feature = "mbedtls")]
+    fn new_memory_store(
+        certificate_group_id: &ua::NodeId,
+        trust_list: Option<&ua::TrustListDataType>,
+    ) -> Result<Self> {
         let mut certificate_verification = Self::init();
         // SAFETY: Certificate verification is uninitialized, but that is expected.
-        unsafe {
+        let status_code = ua::StatusCode::new(unsafe {
             UA_CertificateGroup_Memorystore(
                 certificate_verification.as_mut_ptr(),
                 // SAFETY: Argument is only read, not modified or returned.
@@ -87,9 +117,42 @@ impl CertificateVerification {
                 // - "max-trust-listsize"
                 // - "max-rejected-listsize"
                 ptr::null(),
-            );
+            )
+        });
+        Error::verify_good(&status_code)?;
+        Ok(certificate_verification)
+    }
+
+    /// Checks that all entries in the trust list of the memory store can be loaded.
+    #[cfg(feature = "mbedtls")]
+    fn validate_memory_store(mut self) -> Result<()> {
+        let (Some(remove_from_trust_list), Some(verify_certificate)) =
+            (self.0.removeFromTrustList, self.0.verifyCertificate)
+        else {
+            return Err(Error::internal("memory store should have callbacks"));
+        };
+
+        // There is no direct way to get the result of loading the trust list. Changing the trust
+        // list (even when nothing is removed) makes the next verification load it again.
+        let nothing = ua::TrustListDataType::init();
+        let status_code = ua::StatusCode::new(unsafe {
+            // SAFETY: Trust list is only read, not modified or returned.
+            remove_from_trust_list(self.as_mut_ptr(), nothing.as_ptr())
+        });
+        Error::verify_good(&status_code)?;
+
+        // Verification returns early with a different status code when loading the trust list fails.
+        // Otherwise, it proceeds to parse the given certificate, which is always invalid.
+        let invalid_certificate = ua::ByteString::new(&[0]);
+        let status_code = ua::StatusCode::new(unsafe {
+            // SAFETY: Certificate is only read, not modified or returned.
+            verify_certificate(self.as_mut_ptr(), invalid_certificate.as_ptr())
+        });
+        if status_code == ua::StatusCode::BADCERTIFICATEINVALID {
+            Ok(())
+        } else {
+            Err(Error::internal("trust list should contain valid entries"))
         }
-        certificate_verification
     }
 
     /// Creates wrapper by taking ownership of value.
@@ -189,5 +252,144 @@ impl Drop for CertificateVerification {
                 clear(&raw mut self.0);
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "mbedtls"))]
+mod tests {
+    use std::slice;
+
+    use crate::{DataType as _, Result, ua};
+
+    use super::CertificateVerification;
+
+    // The certificates and the CRL below are valid for 100 years. They have been created only for
+    // these tests, the private keys have been discarded.
+
+    /// Self-signed CA certificate.
+    const CA_CERTIFICATE: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBajCCARCgAwIBAgIUd49nAiiDc+Nb9/MK0BEmmMUta8owCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHVGVzdCBDQTAgFw0yNjEyMjYxMDM4MjRaGA8yMTI2MTIwMjEw
+MzgyNFowEjEQMA4GA1UEAwwHVGVzdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABIcgWtJejHYrD61mJZ0oNGx8RC1WGjPQ2zX3J62SP5JuUQxXRg943HX+rpvg
+fNYgZPhglHtC+PxluhwSRzQzS1qjQjBAMB0GA1UdDgQWBBSUSKSNKz8DV4kJfs7y
++GUc3bgVczAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAKBggqhkjO
+PQQDAgNIADBFAiEA1qHNkohco6DDqba3KadWH0HKZQ0Z4ht2iDndXK3SwVkCIB9e
+qRh5ry6FfIM5F491GJb0pmq/iGOjDgNh3jXCI3mk
+-----END CERTIFICATE-----
+";
+
+    /// Certificate signed by [`CA_CERTIFICATE`].
+    const CERTIFICATE: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBXTCCAQKgAwIBAgICEAAwCgYIKoZIzj0EAwIwEjEQMA4GA1UEAwwHVGVzdCBD
+QTAgFw0yNjEyMjYxMDM4MjRaGA8yMTI2MTIwMjEwMzgyNFowFjEUMBIGA1UEAwwL
+VGVzdCBTZXJ2ZXIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS34qug6ZIp+mu4
+NKvEk4+9HpfDWCsAfIv+1abzN55Uf7gn6z/0LIKW48CI9u7aCcDkEraqDGv6onyS
+dx+iO8Vdo0IwQDAdBgNVHQ4EFgQULMfnCJxBwR0jMPwSlJbDLzvMfWEwHwYDVR0j
+BBgwFoAUlEikjSs/A1eJCX7O8vhlHN24FXMwCgYIKoZIzj0EAwIDSQAwRgIhAJTn
+EzgTn0X4FG5LhtpDDjhbaaerjVC1ulUBCbAGsD2xAiEA6OGGx+nyM0zMbH3kAMPK
+AmK66uX+jTwQsvkN752UUQo=
+-----END CERTIFICATE-----
+";
+
+    /// CRL signed by [`CA_CERTIFICATE`] that revokes [`CERTIFICATE`].
+    const CRL: &str = "\
+-----BEGIN X509 CRL-----
+MIHDMGoCAQEwCgYIKoZIzj0EAwIwEjEQMA4GA1UEAwwHVGVzdCBDQRcNMjYxMjI2
+MTAzODI0WhgPMjEyNjEyMDIxMDM4MjRaMBUwEwICEAAXDTI2MTIyNjEwMzgyNFqg
+DjAMMAoGA1UdFAQDAgEBMAoGCCqGSM49BAMCA0kAMEYCIQCUTl8FLd0lispteAWi
+hRtP2iOEmcJLT75zhlcKplOV/QIhAJe0YBZa6K5lIA/Wp/O+ORTUsYTNv2rNKUs/
+DsbbellI
+-----END X509 CRL-----
+";
+
+    const INVALID: &str = "invalid";
+
+    fn byte_string(s: &str) -> ua::ByteString {
+        ua::ByteString::new(s.as_bytes())
+    }
+
+    fn memory_store(trust_list: &ua::TrustListDataType) -> Result<CertificateVerification> {
+        CertificateVerification::memory_store(&ua::NodeId::null(), Some(trust_list))
+    }
+
+    fn verify(certificate_verification: &mut CertificateVerification) -> ua::StatusCode {
+        // `mbedtls` requires that PEM data is NUL-terminated.
+        let certificate = byte_string(&format!("{CERTIFICATE}\0"));
+        let verify_certificate = certificate_verification.0.verifyCertificate.unwrap();
+        ua::StatusCode::new(unsafe {
+            verify_certificate(certificate_verification.as_mut_ptr(), certificate.as_ptr())
+        })
+    }
+
+    #[test]
+    fn memory_store_without_trust_list() {
+        let mut certificate_verification =
+            CertificateVerification::memory_store(&ua::NodeId::null(), None)
+                .expect("should create memory store");
+        assert!(!verify(&mut certificate_verification).is_good());
+    }
+
+    #[test]
+    fn memory_store_checks_revocation() {
+        let trust_list =
+            ua::TrustListDataType::init().with_trusted_certificates(&[byte_string(CA_CERTIFICATE)]);
+
+        let mut certificate_verification =
+            memory_store(&trust_list).expect("should create memory store");
+        assert_eq!(verify(&mut certificate_verification), ua::StatusCode::GOOD);
+
+        let trust_list = trust_list.with_trusted_crls(&[byte_string(CRL)]);
+
+        let mut certificate_verification =
+            memory_store(&trust_list).expect("should create memory store");
+        assert_eq!(
+            verify(&mut certificate_verification),
+            ua::StatusCode::BADCERTIFICATEREVOKED
+        );
+    }
+
+    #[test]
+    fn memory_store_rejects_invalid_entries() {
+        let trust_list = ua::TrustListDataType::init()
+            .with_trusted_certificates(&[byte_string(CA_CERTIFICATE)])
+            .with_trusted_crls(&[byte_string(CRL)]);
+
+        for invalid in [byte_string(INVALID), byte_string("")] {
+            let ca_certificate = byte_string(CA_CERTIFICATE);
+            let crl = byte_string(CRL);
+
+            for trust_list in [
+                trust_list
+                    .clone()
+                    .with_trusted_certificates(&[ca_certificate, invalid.clone()]),
+                trust_list
+                    .clone()
+                    .with_issuer_certificates(slice::from_ref(&invalid)),
+                trust_list
+                    .clone()
+                    .with_trusted_crls(&[crl, invalid.clone()]),
+                trust_list
+                    .clone()
+                    .with_issuer_crls(slice::from_ref(&invalid)),
+            ] {
+                let _error = memory_store(&trust_list).expect_err("should reject invalid entry");
+            }
+        }
+    }
+
+    #[test]
+    fn memory_store_accepts_large_trust_list() {
+        // Trailing whitespace is ignored in PEM data. This exceeds the size limit of 64 KiB that is
+        // enforced by `open62541` when changing (but not when creating) the trust list.
+        let ca_certificate = format!("{CA_CERTIFICATE}{}", "\n".repeat(100_000));
+        let trust_list = ua::TrustListDataType::init()
+            .with_trusted_certificates(&[byte_string(&ca_certificate)]);
+
+        let mut certificate_verification =
+            memory_store(&trust_list).expect("should create memory store");
+        assert_eq!(verify(&mut certificate_verification), ua::StatusCode::GOOD);
     }
 }
