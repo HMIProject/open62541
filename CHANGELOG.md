@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Breaking: Return `Result` from `ua::CertificateVerification::memory_store()`. This fails when the
   trust list contains certificates or CRLs that cannot be parsed. Previously, such entries caused
   the remaining entries to be skipped silently. This could disable revocation checks.
+- Breaking: Enable only feature `rt` instead of `rt-multi-thread` of `tokio` dependency. Crates that
+  use the multi-threaded runtime must enable `rt-multi-thread` themselves.
 - `AsyncClient`: Always block the current thread when dropping a connected client, also on
   multi-threaded Tokio runtimes. Call `AsyncClient::disconnect()` first to avoid this.
 - `Server::add_node()`: Ignore the type definition for node classes that do not support it. It is
