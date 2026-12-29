@@ -148,6 +148,8 @@ async fn open_server_and_connect_drop_client_local_set_multi_thread() {
 #[cfg(feature = "mbedtls")]
 #[test]
 fn accept_all_ignores_application_uri_mismatch() {
+    use std::time::Duration;
+
     use open62541::{Certificate, DEFAULT_PORT_NUMBER, PrivateKey};
 
     let builder = ServerBuilder::default_with_security_policies(
@@ -166,6 +168,10 @@ fn accept_all_ignores_application_uri_mismatch() {
     .expect("create client builder")
     .security_mode(ua::MessageSecurityMode::SIGNANDENCRYPT)
     .accept_all()
+    // The handshake with 4096-bit RSA keys is slow in unoptimized builds of Mbed TLS, in particular
+    // on Windows on ARM where it falls back to 32-bit arithmetic. The default timeout of 5 seconds
+    // may be too short there, which can be reported as `BadSecureChannelClosed`.
+    .timeout(Duration::from_secs(60))
     .connect(&server.discovery_url());
 
     // Shut down server before checking the result.
