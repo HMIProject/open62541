@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::{c_char, c_void},
     ptr,
 };
@@ -23,6 +24,7 @@ pub(crate) fn logger() -> ua::Logger {
         msg: *const c_char,
         args: va_list_,
     ) {
+        #[expect(clippy::match_same_arms, reason = "distinction of cases")]
         let level = match level {
             // Without fatal level in `log`, fall back to error.
             UA_LogLevel::UA_LOGLEVEL_FATAL | UA_LogLevel::UA_LOGLEVEL_ERROR => Level::Error,
@@ -31,7 +33,6 @@ pub(crate) fn logger() -> ua::Logger {
             UA_LogLevel::UA_LOGLEVEL_DEBUG => Level::Debug,
             UA_LogLevel::UA_LOGLEVEL_TRACE => Level::Trace,
             // Handle unexpected level by escalating to error.
-            #[expect(clippy::match_same_arms, reason = "distinction of cases")]
             _ => Level::Error,
         };
 
@@ -42,8 +43,13 @@ pub(crate) fn logger() -> ua::Logger {
 
         let msg = format_message(msg, args);
         let msg = match msg {
-            Ok(ref msg) => msg.as_str().unwrap_or("Invalid log message"),
-            Err(_) => "Unknown log message",
+            // The message may contain invalid UTF-8, e.g. when it includes strings from a remote
+            // peer or when truncation has split a multi-byte character. Keep the readable parts.
+            Ok(ref msg) => msg.as_bytes().map_or(
+                Cow::Borrowed("Invalid log message"),
+                String::from_utf8_lossy,
+            ),
+            Err(_) => Cow::Borrowed("Unknown log message"),
         };
 
         let category = log_category(&category);

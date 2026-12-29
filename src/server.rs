@@ -15,10 +15,12 @@ use std::{
 
 use derive_more::Debug;
 use open62541_sys::{
-    UA_CertificateGroup_AcceptAll, UA_GlobalNodeLifecycle, UA_NodeId, UA_STATUSCODE_BADNOTFOUND,
-    UA_Server, UA_Server_addCallbackValueSourceVariableNode, UA_Server_addDataTypeNode,
-    UA_Server_addMethodNodeEx, UA_Server_addNamespace, UA_Server_addNode_begin,
-    UA_Server_addNode_finish, UA_Server_addReference, UA_Server_browse, UA_Server_browseNext,
+    UA_CertificateGroup_AcceptAll, UA_GlobalNodeLifecycle, UA_NodeId, UA_RuleHandling,
+    UA_STATUSCODE_BADNOTFOUND, UA_Server, UA_Server_addCallbackValueSourceVariableNode,
+    UA_Server_addDataTypeNode, UA_Server_addMethodNode, UA_Server_addMethodNodeEx,
+    UA_Server_addNamespace, UA_Server_addObjectNode, UA_Server_addObjectTypeNode,
+    UA_Server_addReference, UA_Server_addReferenceTypeNode, UA_Server_addVariableNode,
+    UA_Server_addVariableTypeNode, UA_Server_addViewNode, UA_Server_browse, UA_Server_browseNext,
     UA_Server_browseRecursive, UA_Server_browseSimplifiedBrowsePath, UA_Server_createEvent,
     UA_Server_deleteNode, UA_Server_deleteReference, UA_Server_getConfig,
     UA_Server_getNamespaceByIndex, UA_Server_getNamespaceByName, UA_Server_getStatistics,
@@ -45,6 +47,21 @@ pub use self::{
     },
     node_types::{DataTypeNode, MethodNode, Node, ObjectNode, VariableNode},
 };
+
+/// Gets raw copy of `value` when it is of type `U`.
+///
+/// This returns `None` when `T` and `U` are different data types.
+///
+/// # Safety
+///
+/// The same rules as for [`DataType::to_raw_copy()`] apply: The returned value references the memory
+/// of `value`. It must not be used after `value` is dropped and must not be cleared.
+unsafe fn cast_to_raw_copy<T: DataType, U: DataType>(value: &T) -> Option<U::Inner> {
+    ptr::eq(T::data_type(), U::data_type()).then(|| {
+        // SAFETY: Both types share the same OPC UA data type and thus the same memory layout.
+        unsafe { ptr::read(value.as_ptr().cast::<U::Inner>()) }
+    })
+}
 
 /// Builder for [`Server`].
 ///
@@ -194,8 +211,9 @@ impl ServerBuilder {
 
     /// Disables client certificate checks.
     ///
-    /// Note that this disables all certificate verification of client communications. Use only when
-    /// clients can be identified in some other way, or identity is not relevant.
+    /// Note that this disables all certificate verification of client communications, including the
+    /// check that the client's application URI matches its certificate. Use only when clients can
+    /// be identified in some other way, or identity is not relevant.
     #[must_use]
     pub fn accept_all(mut self) -> Self {
         let config = self.config_mut();
@@ -203,6 +221,8 @@ impl ServerBuilder {
             UA_CertificateGroup_AcceptAll(&raw mut config.secureChannelPKI);
             UA_CertificateGroup_AcceptAll(&raw mut config.sessionPKI);
         }
+        // The application URI is verified by the server itself, independent of certificate groups.
+        config.allowAllCertificateUris = UA_RuleHandling::UA_RULEHANDLING_ACCEPT;
         self
     }
 
@@ -645,6 +665,9 @@ impl Server {
 
     /// Adds node to address space.
     ///
+    /// The type definition is used only for object, variable, and variable type nodes. It is ignored
+    /// for all other node classes.
+    ///
     /// This returns the node ID that was actually inserted (when no explicit requested new node ID
     /// was given in `node`).
     ///
@@ -668,36 +691,55 @@ impl Server {
         // overwrites it in place, without releasing any held data first.
         let mut out_new_node_id = ua::NodeId::null();
 
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_begin(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // Passing ownership is trivial with primitive value (`u32`).
-                attributes.node_class().clone().into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&requested_new_node_id),
-                DataType::to_raw_copy(&parent_node_id),
-                DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.clone().into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&type_definition),
-                attributes.as_node_attributes().as_ptr().cast(),
-                attributes.attribute_type(),
-                context.map_or(ptr::null_mut(), NodeContext::leak),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
+        // Call the function that matches the type of the attributes. We must not add the node with
+        // `UA_Server_addNode_begin()` and `UA_Server_addNode_finish()` because the server is not
+        // locked in between: this would expose the unfinished node to clients and other threads.
+        macro_rules! add_node {
+            ($(
+                $attributes:ident => $function:ident($( $type_definition:ident )?)
+                    $( + ($( $argument:expr ),*) )?
+            ),* $(,)?) => {
+                $(
+                    if let Some(attributes) =
+                        unsafe { cast_to_raw_copy::<T, ua::$attributes>(&attributes) }
+                    {
+                        unsafe {
+                            $function(
+                                // SAFETY: Cast to `mut` pointer, function is marked
+                                // `UA_THREADSAFE`.
+                                self.as_mut_ptr(),
+                                // SAFETY: The function expects arguments passed by value but does
+                                // not take ownership. It creates copies of all data that is stored
+                                // in the node.
+                                DataType::to_raw_copy(&requested_new_node_id),
+                                DataType::to_raw_copy(&parent_node_id),
+                                DataType::to_raw_copy(&reference_type_id),
+                                DataType::to_raw_copy(&browse_name),
+                                $( DataType::to_raw_copy(&$type_definition), )?
+                                attributes,
+                                $( $( $argument, )* )?
+                                context.map_or(ptr::null_mut(), NodeContext::leak),
+                                out_new_node_id.as_mut_ptr(),
+                            )
+                        }
+                    } else
+                )* {
+                    return Err(Error::internal("unsupported node attributes"));
+                }
+            };
+        }
 
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_finish(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
-                DataType::to_raw_copy(&out_new_node_id),
-            )
-        });
+        let status_code = ua::StatusCode::new(add_node!(
+            ObjectAttributes => UA_Server_addObjectNode(type_definition),
+            VariableAttributes => UA_Server_addVariableNode(type_definition),
+            VariableTypeAttributes => UA_Server_addVariableTypeNode(type_definition),
+            ObjectTypeAttributes => UA_Server_addObjectTypeNode(),
+            ReferenceTypeAttributes => UA_Server_addReferenceTypeNode(),
+            DataTypeAttributes => UA_Server_addDataTypeNode(),
+            ViewAttributes => UA_Server_addViewNode(),
+            // Add method nodes without callback and without input and output arguments.
+            MethodAttributes => UA_Server_addMethodNode() + (None, 0, ptr::null(), 0, ptr::null()),
+        ));
         Error::verify_good(&status_code)?;
 
         Ok(out_new_node_id)
@@ -721,45 +763,15 @@ impl Server {
             attributes,
         } = object_node;
 
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
-        // This out variable must be initialized without memory allocation because the call below
-        // overwrites it in place, without releasing any held data first.
-        let mut out_new_node_id = ua::NodeId::null();
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_begin(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // Passing ownership is trivial with primitive value (`u32`).
-                ua::NodeClass::OBJECT.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&requested_new_node_id),
-                DataType::to_raw_copy(&parent_node_id),
-                DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&type_definition),
-                attributes.as_node_attributes().as_ptr().cast(),
-                ua::ObjectAttributes::data_type(),
-                ptr::null_mut(),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_finish(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
-                DataType::to_raw_copy(&out_new_node_id),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        Ok(out_new_node_id)
+        self.add_node(Node {
+            requested_new_node_id,
+            parent_node_id,
+            reference_type_id,
+            browse_name,
+            type_definition,
+            attributes,
+            context: None,
+        })
     }
 
     /// Adds variable node to address space.
@@ -780,45 +792,15 @@ impl Server {
             attributes,
         } = variable_node;
 
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
-        // This out variable must be initialized without memory allocation because the call below
-        // overwrites it in place, without releasing any held data first.
-        let mut out_new_node_id = ua::NodeId::null();
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_begin(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // Passing ownership is trivial with primitive value (`u32`).
-                ua::NodeClass::VARIABLE.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&requested_new_node_id),
-                DataType::to_raw_copy(&parent_node_id),
-                DataType::to_raw_copy(&reference_type_id),
-                // TODO: Verify that `UA_Server_addNode_begin()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addNode_begin()` does not take ownership.
-                DataType::to_raw_copy(&type_definition),
-                attributes.as_node_attributes().as_ptr().cast(),
-                ua::VariableAttributes::data_type(),
-                ptr::null_mut(),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addNode_finish(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.server.as_ptr().cast_mut(),
-                // TODO: Verify that `UA_Server_addNode_finish()` does not take ownership.
-                DataType::to_raw_copy(&out_new_node_id),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        Ok(out_new_node_id)
+        self.add_node(Node {
+            requested_new_node_id,
+            parent_node_id,
+            reference_type_id,
+            browse_name,
+            type_definition,
+            attributes,
+            context: None,
+        })
     }
 
     /// Adds variable node with data source to address space.
@@ -855,18 +837,15 @@ impl Server {
             UA_Server_addCallbackValueSourceVariableNode(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                type_definition.into_raw(),
-                // TODO: Verify that `UA_Server_addCallbackValueSourceVariableNode()` takes ownership.
-                attributes.into_raw(),
+                // SAFETY: `UA_Server_addCallbackValueSourceVariableNode()` expects arguments passed
+                // by value but does not take ownership. It creates copies of all data that is
+                // stored in the node.
+                DataType::to_raw_copy(&requested_new_node_id),
+                DataType::to_raw_copy(&parent_node_id),
+                DataType::to_raw_copy(&reference_type_id),
+                DataType::to_raw_copy(&browse_name),
+                DataType::to_raw_copy(&type_definition),
+                DataType::to_raw_copy(&attributes),
                 data_source,
                 node_context.leak(),
                 out_new_node_id.as_mut_ptr(),
@@ -906,6 +885,10 @@ impl Server {
         } = method_node;
 
         let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
+        let input_arguments_requested_new_node_id =
+            input_arguments_requested_new_node_id.unwrap_or(ua::NodeId::null());
+        let output_arguments_requested_new_node_id =
+            output_arguments_requested_new_node_id.unwrap_or(ua::NodeId::null());
 
         // SAFETY: We store `node_context` inside the node to keep `data_source` alive.
         let (method_callback, node_context) =
@@ -924,30 +907,21 @@ impl Server {
             UA_Server_addMethodNodeEx(
                 // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
                 self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                browse_name.clone().into_raw(),
-                // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                attributes.into_raw(),
+                // SAFETY: `UA_Server_addMethodNodeEx()` expects arguments passed by value but does
+                // not take ownership. It creates copies of all data that is stored in the node.
+                DataType::to_raw_copy(&requested_new_node_id),
+                DataType::to_raw_copy(&parent_node_id),
+                DataType::to_raw_copy(&reference_type_id),
+                DataType::to_raw_copy(&browse_name),
+                DataType::to_raw_copy(&attributes),
                 method_callback,
                 input_arguments_size,
                 input_arguments,
-                input_arguments_requested_new_node_id
-                    .unwrap_or_else(ua::NodeId::null)
-                    // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                    .into_raw(),
+                DataType::to_raw_copy(&input_arguments_requested_new_node_id),
                 input_arguments_out_new_node_id.as_mut_ptr(),
                 output_arguments_size,
                 output_arguments,
-                output_arguments_requested_new_node_id
-                    .unwrap_or_else(ua::NodeId::null)
-                    // TODO: Verify that `UA_Server_addMethodNodeEx()` takes ownership.
-                    .into_raw(),
+                DataType::to_raw_copy(&output_arguments_requested_new_node_id),
                 output_arguments_out_new_node_id.as_mut_ptr(),
                 node_context.leak(),
                 out_new_node_id.as_mut_ptr(),
@@ -981,33 +955,16 @@ impl Server {
             attributes,
         } = data_type_node;
 
-        let requested_new_node_id = requested_new_node_id.unwrap_or(ua::NodeId::null());
-
-        // This out variable must be initialized without memory allocation because the call below
-        // overwrites it in place, without releasing any held data first.
-        let mut out_new_node_id = ua::NodeId::null();
-
-        let status_code = ua::StatusCode::new(unsafe {
-            UA_Server_addDataTypeNode(
-                // SAFETY: Cast to `mut` pointer, function is marked `UA_THREADSAFE`.
-                self.as_mut_ptr(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                requested_new_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                parent_node_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                reference_type_id.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                browse_name.into_raw(),
-                // TODO: Verify that `UA_Server_addDataTypeNode()` takes ownership.
-                attributes.into_raw(),
-                ptr::null_mut(),
-                out_new_node_id.as_mut_ptr(),
-            )
-        });
-        Error::verify_good(&status_code)?;
-
-        Ok(out_new_node_id)
+        self.add_node(Node {
+            requested_new_node_id,
+            parent_node_id,
+            reference_type_id,
+            browse_name,
+            // The type definition is ignored for data type nodes.
+            type_definition: ua::NodeId::null(),
+            attributes,
+            context: None,
+        })
     }
 
     /// Deletes node from address space.
@@ -1809,7 +1766,7 @@ impl ServerRunner {
     /// # Errors
     ///
     /// This fails when the server cannot be started.
-    #[deprecated = "Use `Self::run_until_interrupt()` instead."]
+    #[deprecated(since = "0.9.1", note = "Use `Self::run_until_interrupt()` instead.")]
     pub fn run(self) -> Result<()> {
         self.run_until_interrupt()
     }

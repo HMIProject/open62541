@@ -315,6 +315,7 @@ impl<T: DataType> Array<T> {
         }
     }
 
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &T> {
         self.as_slice().iter()
     }

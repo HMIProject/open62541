@@ -24,7 +24,7 @@ repos:
       - id: mixed-line-ending
       - id: trailing-whitespace
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.24.2
+    rev: v0.25.0
     hooks:
       - id: markdownlint-cli2
   - repo: https://github.com/codespell-project/codespell
@@ -45,7 +45,7 @@ repos:
   #     - id: taplo-lint
   # Format code with oxfmt for supported file types.
   - repo: https://github.com/oxc-project/mirrors-oxfmt
-    rev: v0.83.0
+    rev: v0.84.0
     hooks:
       - id: oxfmt
         types_or:

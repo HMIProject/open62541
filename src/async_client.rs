@@ -39,14 +39,15 @@ const RUN_ITERATE_TIMEOUT: Duration = Duration::from_millis(200);
 /// is dropped when still connected, it will _synchronously_ clean up after itself, thereby blocking
 /// while being dropped. In most cases, this is not the desired behavior.
 ///
-/// With feature `tokio` enabled, blocking invocations in [`AsyncClient::drop()`] might be offloaded
-/// from runtime to worker threads as needed to prevent deadlocks. However, this can be implemented
-/// only when running in [multi-threaded runtimes]. When using current-thread runtime (or some other
-/// asynchronous runtime), make sure to not invoke [`AsyncClient::drop()`] in asynchronous contexts.
+/// When dropping a connected client in an asynchronous context, the current runtime thread is
+/// blocked until the background thread has finished. This may cause deadlocks when a callback
+/// running on the background thread is itself waiting for progress of a task on the blocked runtime
+/// thread. Prevent this by calling [`disconnect()`](Self::disconnect) first, or by dropping the
+/// client outside of asynchronous contexts, e.g. with [`spawn_blocking()`].
 ///
 /// See [Client](crate::Client) for more details.
 ///
-/// [multi-threaded runtimes]: https://docs.rs/tokio/latest/tokio/runtime/index.html
+/// [`spawn_blocking()`]: https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html
 #[derive(Debug)]
 pub struct AsyncClient {
     // Use an `Arc` to access the client from here (the handle struct) and the background thread.
@@ -290,7 +291,7 @@ impl AsyncClient {
             return Err(Error::internal("write should return results"));
         };
 
-        let Some(result) = results.as_slice().first() else {
+        let Some(result) = results.first() else {
             return Err(Error::internal("write should return a result"));
         };
 
@@ -712,29 +713,17 @@ impl BackgroundThread {
         // `UA_Client_delete()` is not safe to run concurrently while `UA_Client_run_iterate()`
         // is still running. We ignore the result, because we do not care if the thread panicked
         // (and there is nothing that we could do anyway in that case).
-        let join_background_thread_blocking = move || {
-            let _unused = handle.join();
-        };
-
-        // `AsyncClient` is supposed to be used in asynchronous context. Note that blocking runtime
-        // threads may cause deadlocks and must be avoided.
+        //
+        // Do not use `tokio::task::block_in_place()` here, not even on multi-threaded runtimes: it
+        // panics inside of `LocalSet` and there is no way to detect this beforehand. We must not
+        // panic in `drop()`. The background task terminates after the current iteration, therefore
+        // this usually blocks for no longer than `RUN_ITERATE_TIMEOUT`.
         #[cfg(feature = "tokio")]
-        if let Ok(rt) = &tokio::runtime::Handle::try_current() {
-            // Asynchronous context.
-            if matches!(
-                rt.runtime_flavor(),
-                tokio::runtime::RuntimeFlavor::CurrentThread
-            ) {
-                // Using tokio::task::block_in_place() here would panic.
-                log::warn!("Blocking async runtime thread to join background thread");
-                // Continue below.
-            } else {
-                tokio::task::block_in_place(join_background_thread_blocking);
-                return;
-            }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            log::warn!("Blocking async runtime thread to join background thread");
         }
 
-        join_background_thread_blocking();
+        let _unused = handle.join();
     }
 }
 
@@ -859,6 +848,12 @@ fn background_task(client: &ua::Client, state: &AtomicU8) {
                     // TODO: Handle more status codes?
                     log::error!("Unexpected error in background task: {error}");
                 }
+            }
+            // When starting the client or running the event loop fails, the iteration returns early
+            // without waiting. Wait for the remaining time to not keep the CPU busy. This is not
+            // necessary when not connected: the event loop itself is still working then.
+            if !not_connected {
+                thread::sleep(RUN_ITERATE_TIMEOUT.saturating_sub(time_taken));
             }
             // Continue until cancelled.
         }

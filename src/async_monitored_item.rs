@@ -356,7 +356,7 @@ impl<K: MonitoredItemKind> AsyncMonitoredItem<K> {
     ///
     /// The stream will emit all value updates as they are being received. If the client disconnects
     /// or the corresponding subscription is deleted, the stream is closed.
-    #[deprecated = "AsyncMonitoredItem implements Stream."]
+    #[deprecated(since = "0.9.1", note = "AsyncMonitoredItem implements Stream.")]
     pub fn into_stream(self) -> impl Stream<Item = K::Value> + Send + Sync + 'static {
         self
     }

@@ -37,15 +37,19 @@ impl ServerConfig {
     pub(crate) fn minimal(port_number: u16, certificate: Option<&[u8]>) -> Self {
         let mut config = Self::new();
 
+        // The byte string must be kept alive until the call below has returned.
+        let certificate = certificate.map(ua::ByteString::new);
+
         // Set remaining attributes to their desired values. This also copies the logger as laid out
         // above to other attributes inside `config` (cleaned up by `UA_ServerConfig_clean()`).
         let status_code = ua::StatusCode::new(unsafe {
             UA_ServerConfig_setMinimal(
                 config.as_mut_ptr(),
                 port_number,
-                certificate.map_or(ptr::null(), |certificate| {
-                    ua::ByteString::new(certificate).as_ptr()
-                }),
+                // SAFETY: Certificate is only read, not modified or returned.
+                certificate
+                    .as_ref()
+                    .map_or(ptr::null(), |certificate| certificate.as_ptr()),
             )
         });
         // PANIC: The only possible errors here are out-of-memory.
@@ -199,5 +203,30 @@ impl Drop for ServerConfig {
 impl fmt::Debug for ServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerConfig").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{DataType as _, ua};
+
+    use super::ServerConfig;
+
+    #[test]
+    fn minimal_with_certificate() {
+        // The certificate is not parsed here. Data that looks like DER is copied without changes.
+        let mut expected_certificate = vec![0x30, 0x82];
+        expected_certificate.resize(1000, 0xff);
+
+        let mut config = ServerConfig::minimal(0, Some(&expected_certificate));
+
+        let config = unsafe { config.as_mut() };
+        assert_eq!(config.securityPoliciesSize, 1);
+        let security_policy = unsafe { config.securityPolicies.as_ref() }.unwrap();
+        let certificate = ua::ByteString::raw_ref(&security_policy.localCertificate);
+        assert_eq!(
+            certificate.as_bytes(),
+            Some(expected_certificate.as_slice())
+        );
     }
 }
