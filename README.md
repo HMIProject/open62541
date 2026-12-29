@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/open62541.svg)](https://crates.io/crates/open62541)
 [![Docs](https://docs.rs/open62541/badge.svg)](https://docs.rs/open62541)
 [![Dependencies](https://deps.rs/repo/github/HMIProject/open62541/status.svg)](https://deps.rs/repo/github/HMIProject/open62541)
-[![Testing](https://github.com/HMIProject/open62541/actions/workflows/test.yaml/badge.svg)](https://github.com/HMIProject/open62541/actions/workflows/test.yaml)
+[![MSRV](https://github.com/HMIProject/open62541/actions/workflows/msrv.yaml/badge.svg)](https://github.com/HMIProject/open62541/actions/workflows/msrv.yaml)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-blue.svg)](https://opensource.org/licenses/MPL-2.0)
 
 This crate provides high-level, safe bindings for the C99 library
